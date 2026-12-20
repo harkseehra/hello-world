@@ -40,8 +40,6 @@ const mobileMenu     = document.getElementById('mobile-menu');
 const settingsPanel  = document.getElementById('settings-panel');
 const fontOpts       = document.getElementById('font-options');
 const enFontOpts     = document.getElementById('en-font-options');
-const faColorOpts    = document.getElementById('fa-color-options');
-const enColorOpts    = document.getElementById('en-color-options');
 const sizeUpBtn      = document.getElementById('size-up');
 const sizeDownBtn    = document.getElementById('size-down');
 const focusView      = document.getElementById('focus-view');
@@ -72,8 +70,12 @@ const pagerInfo      = document.getElementById('pager-info');
 
 function initTheme() {
   const saved = localStorage.getItem('mv-theme');
-  // Migrate old 'sepia' key → 'kaghaz'
-  const resolved = saved === 'sepia' ? 'kaghaz' : saved;
+  // v2: two themes only — stored kaghaz/sepia migrates to day
+  let resolved = (saved === 'kaghaz' || saved === 'sepia') ? 'light' : saved;
+  if (resolved !== 'light' && resolved !== 'dark') resolved = null;
+  if (resolved && resolved !== saved) localStorage.setItem('mv-theme', resolved);
+  // retire stored colour/API preferences
+  ['mv-fa-color','mv-en-color','mv-api-key'].forEach(k => localStorage.removeItem(k));
   const auto  = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   applyTheme(resolved || auto);
 }
@@ -87,19 +89,6 @@ function initFont() {
   const savedEnFont = localStorage.getItem('mv-en-font');
   if (savedEnFont) setEnFont(savedEnFont, false);
 
-  const savedFaColor = localStorage.getItem('mv-fa-color');
-  const removedFaColors = ['peacock', 'khun', 'zafarani'];
-  let resolvedFaColor = removedFaColors.includes(savedFaColor) ? 'irozumi' : savedFaColor;
-  if (resolvedFaColor === 'nila') resolvedFaColor = 'lajevard';
-  else if (resolvedFaColor === 'qahwa') resolvedFaColor = 'firoozeh';
-  else if (resolvedFaColor === 'sorkh') resolvedFaColor = 'sharabi';
-  if (resolvedFaColor) setFaColor(resolvedFaColor, false);
-
-  const savedEnColor = localStorage.getItem('mv-en-color');
-  let resolvedEnColor = savedEnColor;
-  if (resolvedEnColor === 'asagao') resolvedEnColor = 'manuscript';
-  else if (resolvedEnColor === 'konpeki') resolvedEnColor = 'ink';
-  if (resolvedEnColor) setEnColor(resolvedEnColor, false);
 
 
   const savedStep = localStorage.getItem('mv-size-step');
@@ -124,7 +113,7 @@ function applyTheme(t) {
   state.theme        = t;
   html.dataset.theme = t;
   // Aria label describes the NEXT action (what clicking will do)
-  const labels = { light: 'Switch to dark mode', dark: 'Switch to کاغذ mode', kaghaz: 'Switch to day mode' };
+  const labels = { light: 'Switch to night mode', dark: 'Switch to day mode' };
   btnThemeToggle.setAttribute('aria-label', labels[t] || 'Cycle theme');
   btnThemeToggle.setAttribute('aria-pressed', t !== 'light' ? 'true' : 'false');
 }
@@ -160,28 +149,6 @@ function setEnFont(f, save = true) {
   });
   applySizes();
 }
-
-// ── Farsi colour ──────────────────────────────────────────────────────────────
-
-function setFaColor(c, save = true) {
-  html.dataset.faColor = c;
-  if (save) localStorage.setItem('mv-fa-color', c);
-  document.querySelectorAll('[data-fa-color]').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.faColor === c);
-  });
-}
-
-
-// ── English colour ────────────────────────────────────────────────────────────
-
-function setEnColor(c, save = true) {
-  html.dataset.enColor = c;
-  if (save) localStorage.setItem('mv-en-color', c);
-  document.querySelectorAll('[data-en-color]').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.enColor === c);
-  });
-}
-
 
 // ── Couplets per page ─────────────────────────────────────────────────────────
 
@@ -466,16 +433,6 @@ function makeCard(entry) {
 
     faWrap.appendChild(faInner);
 
-    // Restore cached translation if present
-    const cachedTr = trGetCached(state.book, entry.number);
-    if (cachedTr) {
-      faWrap.appendChild(makePaEl(cachedTr, state.book, entry.number, faWrap));
-    }
-
-    faWrap.addEventListener('click', e => {
-      if (e.target.closest('.verse-pa')) return;
-      trTranslate(entry.farsi, state.book, entry.number, faWrap);
-    });
 
     const enEl = document.createElement('p');
     enEl.className   = 'verse-en';
@@ -557,6 +514,12 @@ function makeScholarRow(entry) {
     en.className   = 'scholar-cell scholar-cell--en';
     en.textContent = entry.english || '';
 
+    const bmBtn = document.createElement('button');
+    bmBtn.className = 'bm-btn scholar-bm';
+    bmBtn.setAttribute('aria-label', 'Bookmark this verse');
+    bmBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 2h10a1 1 0 0 1 1 1v11l-6-3.5L2 14V3a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+    bmBtn.addEventListener('click', e => { e.stopPropagation(); toggleBookmark(state.book, entry.index, (entry.farsi||'').split(' / ')[0].trim(), entry.english || ''); });
+    en.appendChild(bmBtn);
     const num = document.createElement('span');
     num.className   = 'scholar-num';
     num.textContent = entry.number || '';
@@ -581,6 +544,7 @@ function buildTOC(entries) {
 
     if (e.title_en) {
       const en = document.createElement('span');
+      en.className = 'toc-en';
       en.textContent = e.title_en;
       item.appendChild(en);
     }
@@ -871,178 +835,8 @@ btnSettings.addEventListener('click', e => {
   settingsPanel.classList.contains('open') ? closeSettings() : openSettings();
 });
 
-// ── API key + on-demand translation ──────────────────────────────────────────
-
-const apiKeyInput   = document.getElementById('api-key-input');
-const apiKeyStatus  = document.getElementById('api-key-status');
-const btnApiKeyEdit = document.getElementById('btn-api-key-edit');
-const btnApiKeySave = document.getElementById('btn-api-key-save');
-const btnApiKeyClear= document.getElementById('btn-api-key-clear');
-const apiKeyForm    = document.getElementById('api-key-form');
-
-function trUpdateKeyStatus() {
-  const k = localStorage.getItem('mv-api-key');
-  if (k) {
-    apiKeyStatus.textContent  = '✓ Key saved';
-    apiKeyStatus.style.color  = 'var(--c-accent)';
-    btnApiKeyEdit.textContent = 'Change';
-  } else {
-    apiKeyStatus.textContent  = 'No key — click to add';
-    apiKeyStatus.style.color  = '';
-    btnApiKeyEdit.textContent = 'Set Key';
-  }
-}
-
-btnApiKeyEdit.addEventListener('click', () => {
-  apiKeyForm.hidden = !apiKeyForm.hidden;
-  if (!apiKeyForm.hidden) apiKeyInput.focus();
-});
-
-btnApiKeySave.addEventListener('click', () => {
-  const v = apiKeyInput.value.trim();
-  if (!v) return;
-  localStorage.setItem('mv-api-key', v);
-  apiKeyInput.value = '';
-  apiKeyForm.hidden = true;
-  trUpdateKeyStatus();
-});
-
-btnApiKeyClear.addEventListener('click', () => {
-  localStorage.removeItem('mv-api-key');
-  apiKeyForm.hidden = true;
-  trUpdateKeyStatus();
-});
-
-apiKeyInput.addEventListener('keydown', e => { if (e.key === 'Enter') btnApiKeySave.click(); });
-
-trUpdateKeyStatus();
-
-/* ── Translation cache ── */
-
-function trGetCached(book, num) {
-  try {
-    const store = JSON.parse(localStorage.getItem(`mv-tr-b${book}`) || '{}');
-    return store[num] || null;
-  } catch(e) { return null; }
-}
-
-function trSetCached(book, num, text) {
-  try {
-    const store = JSON.parse(localStorage.getItem(`mv-tr-b${book}`) || '{}');
-    store[num] = text;
-    localStorage.setItem(`mv-tr-b${book}`, JSON.stringify(store));
-  } catch(e) {}
-}
-
-/* ── Build translation element ── */
-
-function makePaEl(text, book, num, faWrap) {
-  const pa = document.createElement('div');
-  pa.className = 'verse-pa';
-
-  const span = document.createElement('span');
-  span.className   = 'verse-pa-text';
-  span.textContent = text;
-
-  const refresh = document.createElement('button');
-  refresh.className   = 'verse-pa-refresh';
-  refresh.textContent = '↻';
-  refresh.title       = 'Regenerate translation';
-  refresh.addEventListener('click', e => {
-    e.stopPropagation();
-    pa.remove();
-    trSetCached(book, num, null);
-    // get farsi from faWrap
-    const farsi = Array.from(faWrap.querySelectorAll('.verse-fa span'))
-      .map(s => s.textContent.trim()).join(' / ');
-    trTranslate(farsi, book, num, faWrap, true);
-  });
-
-  pa.appendChild(span);
-  pa.appendChild(refresh);
-  return pa;
-}
-
-/* ── Translate a verse on click ── */
-
-async function trTranslate(farsi, book, num, faWrap, force = false) {
-  if (!farsi) return;
-
-  // Already translated and not forcing refresh
-  if (!force && trGetCached(book, num)) return;
-
-  // If already in flight, ignore
-  if (faWrap.classList.contains('translating')) return;
-
-  const apiKey = localStorage.getItem('mv-api-key');
-  if (!apiKey) {
-    // Nudge user to settings
-    const hint = document.createElement('div');
-    hint.className   = 'verse-pa';
-    hint.style.cssText = 'font-size:13px;font-style:italic;animation:pa-slide-in 0.3s both;';
-    hint.textContent = 'Add API key in Settings ⚙ to translate';
-    faWrap.appendChild(hint);
-    setTimeout(() => hint.remove(), 3000);
-    return;
-  }
-
-  // Loading state
-  faWrap.classList.add('translating');
-  const loader = document.createElement('div');
-  loader.className = 'verse-tr-loader';
-  loader.innerHTML = '<span></span><span></span><span></span>';
-  faWrap.appendChild(loader);
-
-  const prompt = `Translate this Persian couplet from Rumi's Masnavi into Punjabi (Gurmukhi script).
-
-Rules:
-- Write natural, flowing literary Punjabi — not a word-for-word gloss
-- Preserve shared Perso-Arabic-Punjabi words in their Gurmukhi form: ਨੂਰ (noor), ਦਰਖ਼ਤ (darkht), ਇਸ਼ਕ (ishq), ਰੂਹ (ruh), ਦਰਦ (dard), ਦਿਲ (dil), ਜ਼ਿੰਦਗੀ (zindagi), ਖ਼ੁਦਾ (khuda), ਯਾਰ (yaar), ਰਾਜ਼ (raaz), ਹੱਕ (haq), ਫ਼ਨਾ (fana), ਆਸ਼ਿਕ (aashiq), ਮਾਸ਼ੂਕ (mashuq), ਜਾਨ (jaan), ਅਦਬ (adab), ਦੀਵਾਨਾ (deewana), ਹੁਸਨ (husn), ਵਸਲ (vasl), ਹਿਜਰ (hijar) and other cognates
-- When the Farsi uses such a word, use the same Punjabi root — do not substitute a native Punjabi word
-- Separate the two hemistichs with  /
-- Respond with ONLY the Punjabi translation, nothing else — no notes, no transliteration
-
-Persian couplet: ${farsi}`;
-
-  try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'x-api-key':         apiKey,
-        'anthropic-version': '2023-06-01',
-        'content-type':      'application/json',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      body: JSON.stringify({
-        model:      'claude-sonnet-4-6',
-        max_tokens: 256,
-        messages:   [{ role: 'user', content: prompt }],
-      }),
-    });
-
-    if (!res.ok) throw new Error(`API ${res.status}`);
-    const data = await res.json();
-    const text = (data.content?.[0]?.text || '').trim();
-
-    trSetCached(book, num, text);
-    loader.remove();
-    faWrap.classList.remove('translating');
-    faWrap.appendChild(makePaEl(text, book, num, faWrap));
-
-  } catch(err) {
-    loader.remove();
-    faWrap.classList.remove('translating');
-    const errEl = document.createElement('div');
-    errEl.className   = 'verse-pa';
-    errEl.style.cssText = 'font-size:12px;color:var(--c-text-secondary);animation:pa-slide-in 0.3s both;';
-    errEl.textContent = 'Translation failed — check your API key';
-    faWrap.appendChild(errEl);
-    setTimeout(() => errEl.remove(), 4000);
-  }
-}
-
 btnThemeToggle.addEventListener('click', () => {
-  const cycle = { light: 'dark', dark: 'kaghaz', kaghaz: 'light' };
+  const cycle = { light: 'dark', dark: 'light' };
   setTheme(cycle[state.theme] || 'light');
 });
 
@@ -1056,16 +850,8 @@ enFontOpts.addEventListener('click', e => {
   if (btn) setEnFont(btn.dataset.enFont);
 });
 
-faColorOpts.addEventListener('click', e => {
-  const btn = e.target.closest('[data-fa-color]');
-  if (btn) setFaColor(btn.dataset.faColor);
-});
 
 
-enColorOpts.addEventListener('click', e => {
-  const btn = e.target.closest('[data-en-color]');
-  if (btn) setEnColor(btn.dataset.enColor);
-});
 
 
 document.getElementById('per-page-options')?.addEventListener('click', e => {
@@ -1126,9 +912,31 @@ window.addEventListener('resize', () => {
   if (isMobile() && state.mode === 'scholar') setMode('focus');
 }, { passive: true });
 
+
+// ── Tile wall: Arabic 28 + Hebrew 22+5 finals, seeded random, fixed pattern ──
+function buildTileWall() {
+  const wall = document.getElementById('tile-wall');
+  if (!wall || wall.children.length) return;
+  const arabic = [...'ابتثجحخدذرزسشصضطظعغفقكلمنهوي'];
+  const hebrew = [...'אבגדהוזחטיכלמנסעפצקרשתךםןףץ'];
+  let seed = 231;
+  const rand = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < 900; i++) {
+    const isAr = rand() < 0.52;
+    const pool = isAr ? arabic : hebrew;
+    const s = document.createElement('span');
+    s.className = 'tile ' + (isAr ? 'tile-ar' : 'tile-he');
+    s.textContent = pool[Math.floor(rand() * pool.length)];
+    frag.appendChild(s);
+  }
+  wall.appendChild(frag);
+}
+
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
 (async function boot() {
+  buildTileWall();
   initTheme();
   initFont();
 
